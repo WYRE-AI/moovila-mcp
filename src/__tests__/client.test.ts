@@ -158,6 +158,17 @@ describe('error mapping', () => {
     expect(text).toContain('request id: 00-abc123-def456-00');
   });
 
+  it('a JSON error body with no recognized message fields is summarized by field name, never echoed raw', async () => {
+    mockMoovila([
+      always(() => jsonResponse({ stackTrace: 'at Moovila.Data.Repo.Load()', connectionString: 'Server=db.internal;Password=hunter2' }, 500)),
+    ]);
+    const text = textOf(await getDefaultToolset().dispatch(CANARY, {}));
+    expect(text).toMatch(/HTTP 500/);
+    expect(text).toContain('stackTrace, connectionString');
+    expect(text).not.toContain('hunter2');
+    expect(text).not.toContain('Moovila.Data.Repo');
+  });
+
   it('includes Retry-After on 429', async () => {
     mockMoovila([always(() => vendorError(429, 'slow down', { 'retry-after': '17' }))]);
     const res = await getDefaultToolset().dispatch(CANARY, {});
@@ -222,6 +233,20 @@ describe('the access token never leaks', () => {
     const res = await runWithCredentials({ accessToken: FAKE_JWT }, () => getDefaultToolset().dispatch(CANARY, {}));
     expect(textOf(res)).not.toContain(FAKE_JWT);
     expect(logged()).not.toContain(FAKE_JWT);
+  });
+
+  it('a "Bearer "-prefixed opaque token is redacted in the exact form sent upstream (output and logs)', async () => {
+    const OPAQUE = 'opaqueSecretToken12345';
+    process.env.MOOVILA_ACCESS_TOKEN = `Bearer ${OPAQUE}`;
+    const { calls } = mockMoovila([always(() => jsonResponse({ title: 'Unauthorized', detail: `token ${OPAQUE} is not valid` }, 401))]);
+    const res = await getDefaultToolset().dispatch(CANARY, {});
+    expect(calls[0].headers.authorization).toBe(`Bearer ${OPAQUE}`);
+    expect(textOf(res)).not.toContain(OPAQUE);
+    expect(textOf(res)).toContain('[REDACTED]');
+
+    lockGatewayMode();
+    runWithCredentials({ accessToken: `Bearer ${OPAQUE}` }, () => logger.warn(`echo ${OPAQUE}`));
+    expect(logged()).not.toContain(OPAQUE);
   });
 
   it('the logger redacts the per-request gateway token even when it does not look like a JWT', () => {

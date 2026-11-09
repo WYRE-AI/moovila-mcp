@@ -16,8 +16,12 @@ Release entries are written by semantic-release from conventional commits.
   time entries, users, products, labor types, and the deprecated resource types.
 - Fixed upstream origin `https://api.moovila.com`, every built URL checked to
   stay under `/PublicAPI/Report/`; GUID validation and percent-encoding for
-  every ID; ISO 8601 validation for `lastChangedDate`; `offset`/`limit`
-  passed through unchanged with `limit` capped at 100 and no auto-paging.
+  every ID; ISO 8601 validation for `lastChangedDate` (a `Z` or UTC offset is
+  required); `offset`/`limit` paging with no auto-paging, `limit` always sent
+  (default 20) and values above 100 rejected rather than silently capped.
+- List output that exceeds the output cap is cut on a record boundary, stays
+  valid JSON, and states how many records were shown and the offset to resume
+  from.
 - `Authorization: Bearer` upstream auth from `MOOVILA_ACCESS_TOKEN` (stdio,
   `AUTH_MODE=env`) or, in gateway mode, only from the per-request
   `X-Moovila-Access-Token` header.
@@ -29,3 +33,16 @@ Release entries are written by semantic-release from conventional commits.
   and logs.
 - Dockerfile (digest-pinned base, non-root, `npm ci --ignore-scripts`), CI,
   release, gitleaks and mcp-assert workflows, stdio smoke script, and evals.
+- Regression test that concurrent gateway requests with different tenant
+  tokens each reach Moovila with their own token and get their own data.
+
+### Security
+
+- JWT redaction runs in linear time. The earlier unanchored pattern was
+  quadratic, so a long `eyJeyJ...` string in tenant-written data could block
+  the shared sidecar's event loop for minutes.
+- The access token is normalized once (trimmed, one `Bearer ` prefix removed)
+  where it enters, so exact-match redaction in tool output and logs always
+  targets the value actually sent upstream.
+- A JSON error body with no recognized message field is reported by field
+  name only, never echoed raw.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_LIMIT, MAX_LIMIT } from '../tools/catalog.js';
 import { getDefaultToolset } from '../tools/index.js';
 import { pathSegment } from '../validate.js';
 import { always, API_BASE, FAKE_ACCESS_TOKEN, ID_1, jsonResponse, mockMoovila, textOf } from './helpers.js';
@@ -181,17 +182,29 @@ describe('path parameters', () => {
 });
 
 describe('arguments', () => {
-  it('caps limit at 100 (the documented default; the spec documents no larger maximum)', async () => {
+  it.each([['moovila_projects_list', 101], ['moovila_projects_list', 999_999], ['moovila_users_list', '5000']] as const)(
+    '%s rejects limit %j above MAX_LIMIT instead of silently capping it (a capped page would look like the last one)',
+    async (tool, limit) => {
+      const { calls } = mockMoovila([always(() => jsonResponse([]))]);
+      const res = await getDefaultToolset().dispatch(tool, { limit });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain(`at most ${MAX_LIMIT}`);
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it('accepts limit = MAX_LIMIT', async () => {
     const { calls } = mockMoovila([always(() => jsonResponse([]))]);
-    await getDefaultToolset().dispatch('moovila_projects_list', { limit: 999_999 });
-    await getDefaultToolset().dispatch('moovila_users_list', { limit: '5000' });
-    expect(calls.map((c) => c.url.searchParams.get('limit'))).toEqual(['100', '100']);
+    await getDefaultToolset().dispatch('moovila_projects_list', { limit: MAX_LIMIT });
+    expect(calls[0].url.searchParams.get('limit')).toBe(String(MAX_LIMIT));
   });
 
-  it('sends nothing for omitted optional parameters (vendor defaults apply)', async () => {
+  it('always sends an explicit limit (DEFAULT_LIMIT when omitted) so the model knows the page size; nothing else is defaulted', async () => {
     const { calls } = mockMoovila([always(() => jsonResponse([]))]);
     await getDefaultToolset().dispatch('moovila_time_entries_list', {});
-    expect(calls[0].url.search).toBe('');
+    expect(calls[0].url.search).toBe(`?limit=${DEFAULT_LIMIT}`);
+    const schema = getDefaultToolset().tools.find((t) => t.name === 'moovila_time_entries_list')!.inputSchema.properties!.limit;
+    expect(schema).toMatchObject({ type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT });
   });
 
   it.each([
@@ -204,6 +217,9 @@ describe('arguments', () => {
     ['moovila_projects_list', { lastChangedDate: 'yesterday' }],
     ['moovila_projects_list', { lastChangedDate: '2026-13-45T99:00:00Z' }],
     ['moovila_projects_list', { lastChangedDate: '2026-10-01T00:00:00Z&limit=5' }],
+    // No zone: ASP.NET binds these as DateTimeKind.Unspecified, which the server may read as its local time.
+    ['moovila_projects_list', { lastChangedDate: '2026-10-01' }],
+    ['moovila_projects_list', { lastChangedDate: '2026-10-01T08:30:15' }],
     ['moovila_projects_list', { lastChangedDate: 20261001 }],
     ['moovila_tasks_list_for_project', {}],
     ['moovila_tasks_list_for_project', { projectID: 'abc' }],
@@ -214,7 +230,7 @@ describe('arguments', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it.each(['2026-10-01', '2026-10-01T00:00:00Z', '2026-10-01T08:30:15.123+02:00', '2026-10-01T08:30:15'])('accepts date-time %j', async (value) => {
+  it.each(['2026-10-01T00:00:00Z', '2026-10-01T08:30:15.123+02:00', '2026-10-01T08:30-05:00'])('accepts date-time %j', async (value) => {
     const { calls } = mockMoovila([always(() => jsonResponse([]))]);
     const res = await getDefaultToolset().dispatch('moovila_tasks_list', { lastChangedDate: value });
     expect(res.isError, textOf(res)).toBeFalsy();
@@ -243,7 +259,7 @@ describe('pagination passthrough', () => {
   it('accepts offset 0 (the vendor default) explicitly', async () => {
     const { calls } = mockMoovila([always(() => jsonResponse([]))]);
     await getDefaultToolset().dispatch('moovila_phases_list', { offset: 0 });
-    expect(calls[0].url.search).toBe('?offset=0');
+    expect(calls[0].url.search).toBe(`?offset=0&limit=${DEFAULT_LIMIT}`);
   });
 
   it('does not auto-page even when a full page comes back', async () => {
@@ -251,5 +267,46 @@ describe('pagination passthrough', () => {
     const { calls } = mockMoovila([always(() => jsonResponse(full))]);
     await getDefaultToolset().dispatch('moovila_tasks_list', {});
     expect(calls).toHaveLength(1);
+  });
+});
+
+/** A record with every field of the spec's Project schema filled with plausible values (about 2 KB serialized). */
+function specProject(i: number) {
+  const guidFor = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  const ref = (n: number, name: string) => ({ id: guidFor(n), name });
+  const coded = (n: number, name: string) => ({ id: guidFor(n), code: `C-${n}`, name });
+  const when = '2026-10-01T08:30:15.123Z';
+  return {
+    id: guidFor(1), enterpriseID: guidFor(2), name: `Contoso Ltd - Microsoft 365 tenant migration, phase ${i}`, isInactive: false, isTemplate: false,
+    templateProjectID: guidFor(3), ownerUser: ref(4, 'Ada Lovelace'), createdDate: when, createdByUser: ref(5, 'Grace Hopper'),
+    updatedDate: when, updatedByUser: ref(6, 'Katherine Johnson'), program: coded(7, 'Managed Services Onboarding'),
+    category: coded(8, 'Cloud Migration'), stage: coded(9, 'Execution'), product: coded(10, 'Microsoft 365 Business Premium'),
+    organization: ref(11, 'Contoso Ltd (Customer)'), isComplete: false, startDate: when, dueDate: when, refNum: `PRJ-2026-${i}`,
+    status: { code: 2, name: 'In Progress' }, customStatusGroup: ref(12, 'Standard Project Statuses'), customStatus: ref(13, 'Waiting on Customer'),
+    defaultTaskCustomStatusGroup: ref(14, 'Standard Task Statuses'), priority: { code: 3, name: 'High' }, projectValue: 48250.75,
+    customer: ref(15, 'Contoso Ltd'), opportunity: ref(16, 'Contoso FY27 cloud expansion'), partner: ref(17, 'Fabrikam Distribution'),
+    revenueType: { code: 1, name: 'Fixed Fee' }, prevailingWageID: guidFor(18), rpaxScore: 87, rpaxCalculatedDate: when, forecastDate: when,
+    enterpriseGUID: guidFor(19), isDeleted: false,
+  };
+}
+
+describe('realistic page sizes (records shaped like the spec schemas)', () => {
+  it('a default-size page of Project records fits the output cap complete and valid', async () => {
+    const page = Array.from({ length: DEFAULT_LIMIT }, (_, i) => specProject(i));
+    mockMoovila([always(() => jsonResponse(page))]);
+    const text = textOf(await getDefaultToolset().dispatch('moovila_projects_list', {}));
+    expect(JSON.parse(text)).toEqual(page);
+  });
+
+  it('a 100-record Project page is cut on a record boundary and tells the model exactly where to resume', async () => {
+    const page = Array.from({ length: MAX_LIMIT }, (_, i) => specProject(i));
+    mockMoovila([always(() => jsonResponse(page))]);
+    const text = textOf(await getDefaultToolset().dispatch('moovila_projects_list', { offset: 200, limit: MAX_LIMIT }));
+    const [json, note] = text.split('\n\n');
+    const shown = JSON.parse(json) as unknown[];
+    expect(shown).toEqual(page.slice(0, shown.length));
+    expect(shown.length).toBeLessThan(MAX_LIMIT);
+    expect(note).toContain(`showing the first ${shown.length} of ${MAX_LIMIT} records`);
+    expect(note).toContain(`offset + ${shown.length}`);
   });
 });

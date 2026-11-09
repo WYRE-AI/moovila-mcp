@@ -53,4 +53,47 @@ describe('redaction', () => {
   it('truncation tells the model how to narrow the query', () => {
     expect(renderSafe('y'.repeat(100), 10)).toMatch(/truncated: 90 more characters omitted.*offset\/limit/);
   });
+
+  it('still redacts a JWT glued to other characters or inside a dotted chain', () => {
+    expect(redactText(`abc${FAKE_JWT}`)).toBe(`abc${REDACTED}`);
+    expect(redactText(`x_${FAKE_JWT} y`)).toBe(`x_${REDACTED} y`);
+    expect(redactText(`host.${FAKE_JWT}`)).toBe(`host.${REDACTED}`);
+    expect(redactText(`a..${FAKE_JWT}`)).toBe(`a..${REDACTED}`);
+    expect(redactText(`${FAKE_JWT}.${FAKE_JWT}`)).toBe(`${REDACTED}.${REDACTED}`);
+    expect(redactText('eyJshort.abcdefgh.abcdefgh')).toBe('eyJshort.abcdefgh.abcdefgh');
+    expect(redactText('api.moovila.com/PublicAPI/Report/Project.json')).toBe('api.moovila.com/PublicAPI/Report/Project.json');
+  });
+
+  it.each(['eyJ', 'eyJ-', 'eyJ.', 'eyJaaaaaaaa.', 'Bearer '])('redaction is linear: a 1 MiB %j field renders in under 200 ms', (unit) => {
+    const field = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
+    const started = performance.now();
+    renderSafe([{ notes: field }], 60_000, [FAKE_ACCESS_TOKEN]);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+describe('array output is cut on record boundaries', () => {
+  const records = Array.from({ length: 10 }, (_, i) => ({ id: i, name: 'n'.repeat(50) }));
+
+  it('returns only whole records as valid JSON and says how many were shown', () => {
+    const out = renderSafe(records, 200);
+    const [json, note] = out.split('\n\n');
+    const shown = JSON.parse(json) as unknown[];
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.length).toBeLessThan(10);
+    expect(shown).toEqual(records.slice(0, shown.length));
+    expect(json.length).toBeLessThanOrEqual(200);
+    expect(note).toContain(`showing the first ${shown.length} of 10 records`);
+    expect(note).toContain(`offset + ${shown.length}`);
+  });
+
+  it('leaves an array that fits untouched', () => {
+    expect(renderSafe(records, 100_000)).toBe(JSON.stringify(records));
+  });
+
+  it('still shows (cut off) a single record that alone exceeds the cap', () => {
+    const out = renderSafe([{ id: 1, name: 'z'.repeat(500) }, { id: 2 }], 100);
+    expect(out).toContain('"id":1');
+    expect(out).toMatch(/truncated/);
+  });
 });

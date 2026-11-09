@@ -37,12 +37,19 @@ anything in Moovila.
 Notes:
 
 - Every ID is a GUID and is validated as one before any request is made.
-- Paging is `offset` + `limit`. The server passes both through unchanged and never
-  fetches more than one page per call. List responses are bare JSON arrays; a page
-  shorter than `limit` is the last one.
-- The spec documents a default `limit` of 100 and no maximum, so `limit` is capped at
-  100 until a real tenant confirms larger pages are safe.
-- `lastChangedDate` (ISO 8601) gives incremental syncs on the endpoints that support it.
+- Paging is `offset` + `limit`, and the server never fetches more than one page per
+  call. `limit` is always sent: 20 when omitted (spec-shaped Project records are about
+  2 KB, so 20 fit the 60,000-character output cap). The spec's own default is 100 and it
+  has no maximum, so this server accepts 1-100 and rejects larger values rather than
+  quietly capping them.
+- List responses are JSON arrays. If a page is over the output cap, it is cut on a
+  record boundary (still valid JSON) and a note says how many records were shown and
+  which offset to resume from. A page with fewer records than `limit`, and no such note,
+  is the last one.
+- `lastChangedDate` gives incremental syncs on the endpoints that support it. It must
+  be an ISO 8601 date-time with `Z` or a UTC offset; zone-less values are rejected
+  because ASP.NET may read them as the server's local time. Whether the bound is
+  inclusive is not yet verified against a live tenant.
 - The spec marks `projectID` on `TasksForProject` as optional. This server requires it,
   because without it the call is the same as `moovila_tasks_list`.
 
@@ -55,10 +62,23 @@ Moovila uses OAuth 2.0 authorization code with refresh tokens, through an
 - a Moovila user with the **Integrations Manager** permission.
 
 The App Registration provides a Client ID (a GUID) and a Client Secret. The
-authorization URL is `https://app.moovila.com/oauth/index.html` and the token URL is
-`https://api.moovila.com/Security/OAuth/token` (form-encoded body). Moovila's docs say
-scopes are not enforced against the API, so a token can read everything the consenting
-user can see. Consent with a dedicated, least-privileged Moovila user.
+authorization URL is shown on the App Registration edit screen
+(`https://app.moovila.com/oauth/index.html` is Moovila's example value, not a
+guaranteed constant). The token URL is `https://api.moovila.com/Security/OAuth/token`
+(form-encoded body). Moovila's docs say scopes are not enforced against the API, so a
+token can read everything the consenting user can see. Consent with a dedicated,
+least-privileged Moovila user.
+
+Notes for the Conduit OAuth entry (gateway side, not this server), from Moovila's help
+center; none is verified against a live tenant yet:
+
+- Bring-your-own-client: each MSP's App Registration has its own Client ID and secret.
+- Request the scopes selected in the App Registration (`ProjectTaskRead`, `UsersRead`,
+  `TimeEntriesRead`, `LookupTablesRead`), not the spec's `readAccess`/`writeAccess`.
+- Moovila's code example authorizes with `response_mode=query`.
+- Moovila's code example also sends `redirect_uri` on the `refresh_token` request.
+  Confirm on a live tenant whether refresh works without it before relying on silent
+  refresh.
 
 This server only ever handles the short-lived **access token**, sent upstream as
 `Authorization: Bearer <token>`. The client secret and refresh token stay in the
@@ -126,15 +146,21 @@ on `X-Moovila-Access-Token`. `/health` is unauthenticated and returns no credent
 - Path IDs reject `.`, `..`, `/`, `\`, encoded separators, and control characters, must
   be GUIDs, and are percent-encoded. Undeclared tool arguments are dropped.
 - Response bodies are capped at 4 MiB while streaming.
-- Tool output and logs are redacted: the token in use (exact match), Bearer values,
-  JWT-shaped strings, and credential-named JSON keys.
+- Tool output and logs are redacted: the token in use (exact match, in the same
+  normalized form that is sent upstream), Bearer values, JWT-shaped strings, and
+  credential-named JSON keys. Redaction runs in linear time, so tenant-written text
+  cannot stall the shared process.
+- A JSON error body with no recognized message field is reported by field name only,
+  never echoed raw.
 - HTTP startup fails closed without a strong `CONDUIT_S2S_SECRET`. Gateway mode locks
   the process out of environment credentials.
 - The image runs as a non-root user, from a digest-pinned base, with no secrets in
   build args or environment.
 
 Not yet verified against a live tenant: token lifetimes, refresh-token rotation, PKCE
-and `iss` behaviour, response size at `limit=100`, and rate limits (none documented).
+and `iss` behaviour, `lastChangedDate` inclusiveness, refresh without `redirect_uri`,
+and rate limits (none documented). Record sizes are estimated from the spec schemas
+(Project about 2 KB), not measured.
 
 ## Development
 

@@ -231,6 +231,53 @@ describe('HTTP transport', () => {
     expect(upstream).toEqual([]);
   });
 
+  it('concurrent calls with different tenant tokens each reach Moovila with their own token and get their own data back', async () => {
+    const tenants = Array.from({ length: 12 }, (_, i) => ({ token: `tenant-${i}-tok-${'k'.repeat(20)}`, marker: `marker-for-tenant-${i}` }));
+    const markerByAuth = new Map(tenants.map((t) => [`Bearer ${t.token}`, t.marker]));
+    const upstreamAuth: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        if (url.hostname === '127.0.0.1') return realFetch(input, init);
+        const auth = new Headers(init?.headers).get('authorization') ?? '';
+        upstreamAuth.push(auth);
+        await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 40)));
+        return jsonResponse([{ name: markerByAuth.get(auth) ?? 'unknown-tenant' }]);
+      }),
+    );
+    const port = await listen();
+
+    const texts = await Promise.all(
+      tenants.map(async (t) => {
+        const res = await post(port, callCanary, { 'x-moovila-access-token': t.token, 'x-gateway-s2s': mint(FAKE_S2S_SECRET) });
+        return ((await res.json()) as RpcResult).result.content?.[0].text ?? '';
+      }),
+    );
+
+    tenants.forEach((t, i) => {
+      expect(texts[i]).toContain(t.marker);
+      for (const other of tenants) if (other !== t) expect(texts[i]).not.toContain(`"${other.marker}"`);
+    });
+    expect([...upstreamAuth].sort()).toEqual(tenants.map((t) => `Bearer ${t.token}`).sort());
+  });
+
+  it('a "Bearer "-prefixed opaque header token is redacted when the vendor echoes the bare token', async () => {
+    const OPAQUE = 'opaqueSecretToken12345';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (new URL(String(input)).hostname === '127.0.0.1') return realFetch(input, init);
+        return jsonResponse({ title: 'Unauthorized', detail: `token ${OPAQUE} is not valid` }, 401);
+      }),
+    );
+    const port = await listen();
+    const res = (await (await post(port, callCanary, { 'x-moovila-access-token': `Bearer ${OPAQUE}`, 'x-gateway-s2s': mint(FAKE_S2S_SECRET) })).json()) as RpcResult;
+    expect(res.result.isError).toBe(true);
+    expect(res.result.content?.[0].text).not.toContain(OPAQUE);
+    expect(res.result.content?.[0].text).toContain('[REDACTED]');
+  });
+
   it('starting in gateway mode locks the process out of env credentials', async () => {
     await listen();
     process.env.MOOVILA_ACCESS_TOKEN = FAKE_ENV_ACCESS_TOKEN;

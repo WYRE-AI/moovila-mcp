@@ -12,24 +12,34 @@ import type { ToolDef } from './types.js';
 
 /**
  * The spec gives limit a default of 100 and no maximum. Until a real tenant
- * confirms a larger page is safe, 100 is also the cap.
+ * confirms a larger page is safe, 100 is the maximum, and a larger value is
+ * rejected (a silently capped page would look like the last page).
  */
 export const MAX_LIMIT = 100;
+
+/**
+ * Always sent, so the model knows the page size. Spec-shaped Project records
+ * are about 2 KB, so 20 of them fit the 60,000-character output cap; anything
+ * larger is cut on a record boundary with an exact resume offset.
+ */
+export const DEFAULT_LIMIT = 20;
 
 const offset: Param = {
   type: 'integer',
   minimum: 0,
-  description: 'Number of records to skip (default 0). For the next page, pass offset + limit; a page shorter than limit is the last one.',
+  description:
+    'Number of records to skip (default 0). For the next page, pass offset + the number of records returned. A page with fewer records than limit, and no truncation note, is the last one.',
 };
 const limit: Param = {
   type: 'integer',
   minimum: 1,
-  cap: MAX_LIMIT,
-  description: `Records per page (1-${MAX_LIMIT}, default ${MAX_LIMIT}; larger values are capped).`,
+  maximum: MAX_LIMIT,
+  default: DEFAULT_LIMIT,
+  description: `Records per page (1-${MAX_LIMIT}, default ${DEFAULT_LIMIT}).`,
 };
 const lastChangedDate: Param = {
   type: 'date-time',
-  description: 'Only records changed on or after this time (ISO 8601, e.g. 2026-10-01T00:00:00Z). Use it for incremental syncs.',
+  description: 'Only records changed since this time (ISO 8601 date-time with Z or a UTC offset, e.g. 2026-10-01T00:00:00Z). Use it for incremental syncs.',
 };
 
 const paged = { offset, limit };

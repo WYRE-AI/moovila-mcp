@@ -9,7 +9,7 @@
  * - vendor errors keep HTTP status, message, and any request/trace id.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { validateAccessToken } from './auth.js';
+import { normalizeAccessToken, validateAccessToken } from './auth.js';
 import { ACCESS_TOKEN_ENV, isGatewayMode, maxUpstreamBytes, requestTimeoutMs } from './config.js';
 import { AccessTokenError, ArgumentError, MoovilaApiError, type MoovilaCredentials } from './types.js';
 import { VERSION } from './version.js';
@@ -20,14 +20,14 @@ const API_PATH_PREFIX = '/PublicAPI/Report/';
 const credentialStore = new AsyncLocalStorage<MoovilaCredentials>();
 const callerSignal = new AsyncLocalStorage<AbortSignal>();
 
-/** Runs fn with per-request credentials (gateway mode: from X-Moovila-Access-Token). */
+/** Runs fn with per-request credentials (gateway mode: from X-Moovila-Access-Token), stored normalized. */
 export function runWithCredentials<T>(creds: MoovilaCredentials, fn: () => T): T {
-  return credentialStore.run(creds, fn);
+  return credentialStore.run({ accessToken: normalizeAccessToken(creds.accessToken) }, fn);
 }
 
 /** The per-request (gateway) token in scope, if any. Used by the logger to redact it exactly. */
 export function scopedAccessToken(): string | undefined {
-  return credentialStore.getStore()?.accessToken.trim() || undefined;
+  return credentialStore.getStore()?.accessToken || undefined;
 }
 
 /** Per-request credentials if in scope; otherwise MOOVILA_ACCESS_TOKEN, except in gateway mode, which never reads env. */
@@ -37,7 +37,7 @@ export function resolveCredentials(): MoovilaCredentials {
   if (isGatewayMode()) {
     throw new AccessTokenError('No Moovila access token on this request. Gateway mode requires the X-Moovila-Access-Token header.');
   }
-  const accessToken = process.env[ACCESS_TOKEN_ENV]?.trim();
+  const accessToken = normalizeAccessToken(process.env[ACCESS_TOKEN_ENV] ?? '');
   if (!accessToken) throw new AccessTokenError(`No Moovila access token configured. Set ${ACCESS_TOKEN_ENV}.`);
   return { accessToken };
 }
@@ -116,8 +116,9 @@ function hintFor(status: number): string {
 
 /**
  * Moovila's spec declares error bodies as a bare string; ASP.NET can also
- * answer with ProblemDetails ({title, detail, traceId}). Both are handled,
- * and anything else is kept as trimmed text.
+ * answer with ProblemDetails ({title, detail, traceId}). Both are handled;
+ * a JSON object with none of the known message fields is reduced to its
+ * field names, and non-JSON text is kept as trimmed text.
  */
 async function vendorError(res: Response): Promise<MoovilaApiError> {
   const body = (await readBoundedText(res, 64 * 1024).catch(() => '')).trim();
@@ -130,7 +131,8 @@ async function vendorError(res: Response): Promise<MoovilaApiError> {
     } else if (parsed && typeof parsed === 'object') {
       const p = parsed as Record<string, unknown>;
       const parts = [p.title, p.detail, p.message, p.error].filter((v): v is string => typeof v === 'string' && v.trim() !== '');
-      message = parts.length ? parts.join(' ') : body;
+      // Never echo an unrecognized object raw (it could be an exception dump); name its fields instead.
+      message = parts.length ? parts.join(' ') : `Error body fields: ${Object.keys(p).slice(0, 20).join(', ')}.`;
       if (typeof p.traceId === 'string') requestId = p.traceId;
     }
   } catch {

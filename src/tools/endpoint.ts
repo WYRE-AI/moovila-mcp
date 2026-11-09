@@ -4,8 +4,9 @@
  * the same way:
  * - each `{name}` in the path is a required GUID, validated and percent-encoded;
  * - `guid` and `date-time` query params are validated before anything is sent;
- * - integers must fit int32 (the spec's format); `cap` silently lowers an
- *   oversized value to the cap, anything below `minimum` is rejected.
+ * - integers must lie in [minimum, maximum] (maximum defaults to int32, the
+ *   spec's format); out-of-range values are rejected, never silently changed,
+ *   and an omitted integer with a `default` is sent as that default.
  * The spec has no array, enum, or body parameters, so none are supported here.
  */
 import type { Tool, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
@@ -20,7 +21,7 @@ const INT32_MAX = 2_147_483_647;
 
 type Common = { description: string; required?: boolean };
 
-export type Param = (Common & { type: 'guid' | 'date-time' }) | (Common & { type: 'integer'; minimum: number; cap?: number });
+export type Param = (Common & { type: 'guid' | 'date-time' }) | (Common & { type: 'integer'; minimum: number; maximum?: number; default?: number });
 
 export interface Endpoint {
   name: string;
@@ -39,7 +40,7 @@ function schemaFor(p: Param): Record<string, string | number> {
     case 'date-time':
       return { type: 'string', format: 'date-time', description: p.description };
     case 'integer':
-      return { type: 'integer', description: p.description, minimum: p.minimum, maximum: p.cap ?? INT32_MAX };
+      return { type: 'integer', description: p.description, minimum: p.minimum, maximum: p.maximum ?? INT32_MAX, ...(p.default !== undefined ? { default: p.default } : {}) };
   }
 }
 
@@ -53,8 +54,9 @@ function queryValue(key: string, p: Param, value: unknown): QueryValue {
       const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
       if (typeof n !== 'number' || !Number.isInteger(n)) throw new ArgumentError(`"${key}" must be an integer.`);
       if (n < p.minimum) throw new ArgumentError(`"${key}" must be at least ${p.minimum}.`);
-      if (n > INT32_MAX) throw new ArgumentError(`"${key}" must be at most ${INT32_MAX}.`);
-      return p.cap !== undefined ? Math.min(n, p.cap) : n;
+      const maximum = p.maximum ?? INT32_MAX;
+      if (n > maximum) throw new ArgumentError(`"${key}" must be at most ${maximum}.`);
+      return n;
     }
   }
 }
@@ -86,7 +88,7 @@ export function endpointTool(spec: Endpoint): ToolDef {
       const path = spec.path.replace(/\{(\w+)\}/g, (_match, key: string) => guid(args[key], key));
       const params: Record<string, QueryValue> = {};
       for (const [key, p] of Object.entries(query)) {
-        const value = args[key];
+        const value = args[key] ?? (p.type === 'integer' ? p.default : undefined);
         if (value === undefined || value === null) {
           if (p.required) throw new ArgumentError(`"${key}" is required.`);
           continue;

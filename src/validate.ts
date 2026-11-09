@@ -34,13 +34,14 @@ export function guid(value: unknown, key: string): string {
   return segment;
 }
 
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+/** A zone is required: ASP.NET binds a zone-less value as DateTimeKind.Unspecified, which the server may read as its local time. */
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-/** ISO 8601 date or date-time (spec: `format: date-time`), checked for shape and for being a real calendar value. */
+/** ISO 8601 date-time with Z or an offset (spec: `format: date-time`), checked for shape and for being a real calendar value. */
 export function dateTime(value: unknown, key: string): string {
   const s = typeof value === 'string' ? value.trim() : '';
   if (!DATE_TIME.test(s) || !Number.isFinite(Date.parse(s))) {
-    throw new ArgumentError(`Invalid "${key}": must be an ISO 8601 date or date-time, e.g. 2026-10-01T00:00:00Z.`);
+    throw new ArgumentError(`Invalid "${key}": must be an ISO 8601 date-time with Z or a UTC offset, e.g. 2026-10-01T00:00:00Z.`);
   }
   return s;
 }

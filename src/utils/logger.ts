@@ -1,3 +1,4 @@
+import { normalizeAccessToken } from '../auth.js';
 import { scopedAccessToken } from '../client.js';
 import { ACCESS_TOKEN_ENV } from '../config.js';
 import { redactText } from '../redact.js';
@@ -24,7 +25,7 @@ function log(level: LogLevel, message: string, context?: unknown): void {
     line += ` ${contextStr}`;
   }
   // Redact both the env token (stdio/env mode) and the per-request gateway token in scope.
-  console.error(redactText(line, [process.env[ACCESS_TOKEN_ENV]?.trim(), scopedAccessToken()]));
+  console.error(redactText(line, [normalizeAccessToken(process.env[ACCESS_TOKEN_ENV] ?? ''), scopedAccessToken()]));
 }
 
 export const logger = {

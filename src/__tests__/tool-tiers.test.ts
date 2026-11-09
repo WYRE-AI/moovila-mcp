@@ -56,7 +56,8 @@ describe('tool tiers', () => {
   it('list tools explain offset/limit paging so a model can page by itself', () => {
     for (const d of ALL_TOOL_DEFS) {
       const props = d.tool.inputSchema.properties ?? {};
-      if ('offset' in props) expect((props.offset as { description: string }).description, d.tool.name).toMatch(/offset \+ limit/);
+      // Resume from the records actually returned, not offset + limit: output can be cut on a record boundary.
+      if ('offset' in props) expect((props.offset as { description: string }).description, d.tool.name).toMatch(/offset \+ the number of records returned/);
     }
   });
 });
