@@ -1,0 +1,13 @@
+name: a malformed access token returns is_error in stdio without calling out
+server:
+  command: node
+  args: [dist/index.js]
+  env:
+    MOOVILA_ACCESS_TOKEN: "eval token with spaces 0000"
+assert:
+  tool: moovila_labor_types_list
+  args: {}
+  expect:
+    is_error: true
+    contains: ["invalid characters"]
+timeout: 30s
