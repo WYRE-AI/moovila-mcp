@@ -225,7 +225,7 @@ describe('HTTP transport', () => {
   it('gateway mode rejects a malformed header token with a clear tool error and no upstream call', async () => {
     const upstream = stubMoovilaOnly();
     const port = await listen();
-    const res = (await (await post(port, callCanary, { 'x-moovila-access-token': 'abc\u007fdef', 'x-gateway-s2s': mint(FAKE_S2S_SECRET) })).json()) as RpcResult;
+    const res = (await (await post(port, callCanary, { 'x-moovila-access-token': 'abc def','x-gateway-s2s': mint(FAKE_S2S_SECRET) })).json()) as RpcResult;
     expect(res.result.isError).toBe(true);
     expect(res.result.content?.[0].text).toMatch(/invalid characters/);
     expect(upstream).toEqual([]);

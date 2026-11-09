@@ -1,0 +1,14 @@
+name: a non-GUID ID is rejected before any upstream call
+server:
+  command: node
+  args: [dist/index.js]
+  env:
+    MOOVILA_ACCESS_TOKEN: moovila-eval-token-not-real-0000
+assert:
+  tool: moovila_tasks_get
+  args:
+    taskID: "12345"
+  expect:
+    is_error: true
+    contains: ["GUID"]
+timeout: 30s
