@@ -8,6 +8,10 @@ Release entries are written by semantic-release from conventional commits.
 
 ## [Unreleased]
 
+### Fixed
+
+- An unparseable HTTP request target (e.g. `//h:99999/`) now gets a 400 response. It used to cause an unhandled promise rejection, which ends the process before the Host and S2S checks run. Any other error thrown while handling a request is now logged and answered with a 500 instead of becoming an unhandled rejection.
+
 ### Added
 
 - Read-only MCP server for the Moovila Public API (WYREAI-333): 19 tools, one
