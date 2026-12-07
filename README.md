@@ -178,4 +178,4 @@ Tests mock `fetch`; nothing in the suite or the smoke script touches the network
 
 ## License
 
-MIT
+Apache-2.0
