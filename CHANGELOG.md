@@ -42,6 +42,8 @@ Release entries are written by semantic-release from conventional commits.
 
 ### Security
 
+
+- Bump vite to 7.3.8 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
 - JWT redaction runs in linear time. The earlier unanchored pattern was
   quadratic, so a long `eyJeyJ...` string in tenant-written data could block
   the shared sidecar's event loop for minutes.
