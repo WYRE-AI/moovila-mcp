@@ -50,3 +50,8 @@ Release entries are written by semantic-release from conventional commits.
   targets the value actually sent upstream.
 - A JSON error body with no recognized message field is reported by field
   name only, never echoed raw.
+
+### Changed
+
+- Release images are now signed with cosign keyless signing (Sigstore, GitHub OIDC), by digest. The release workflow pin moves to `WYRE-AI/reusable-workflows@4c8ca03`, and the caller grants `actions: read` where it was missing. See "Verifying the image" in the README.
+
